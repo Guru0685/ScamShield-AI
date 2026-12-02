@@ -2,17 +2,22 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+# Backend imports
 from backend.database import get_connection, save_analysis
 from backend.indicator_extractor import save_submission_indicators
 
+# Detection imports
 from detection.classifier import classify_message
 from detection.risk_engine import analyze_risk
 from detection.url_analyzer import analyze_url
 
+# Reports API
+from routes.reports import router as reports_router
 
-# --------------------------------------------------
+
+# ==========================================================
 # 1. FASTAPI APPLICATION
-# --------------------------------------------------
+# ==========================================================
 
 app = FastAPI(
     title="ScamShield AI",
@@ -20,19 +25,22 @@ app = FastAPI(
     version="1.0.0"
 )
 
+# Register Reports API
+app.include_router(reports_router)
 
-# --------------------------------------------------
+
+# ==========================================================
 # 2. REQUEST MODEL
-# --------------------------------------------------
+# ==========================================================
 
 class AnalyzeRequest(BaseModel):
     content: str
     content_type: str = "sms"
 
 
-# --------------------------------------------------
+# ==========================================================
 # 3. HOME ROUTE
-# --------------------------------------------------
+# ==========================================================
 
 @app.get("/")
 def home():
@@ -42,9 +50,9 @@ def home():
     }
 
 
-# --------------------------------------------------
+# ==========================================================
 # 4. HEALTH CHECK
-# --------------------------------------------------
+# ==========================================================
 
 @app.get("/health")
 def health():
@@ -54,9 +62,9 @@ def health():
     }
 
 
-# --------------------------------------------------
+# ==========================================================
 # 5. SAVE SUBMISSION
-# --------------------------------------------------
+# ==========================================================
 
 def save_submission(content, content_type):
 
@@ -88,9 +96,9 @@ def save_submission(content, content_type):
         connection.close()
 
 
-# --------------------------------------------------
+# ==========================================================
 # 6. MAIN ANALYSIS API
-# --------------------------------------------------
+# ==========================================================
 
 @app.post("/api/analyze")
 def analyze_message(request: AnalyzeRequest):
@@ -98,23 +106,29 @@ def analyze_message(request: AnalyzeRequest):
     content = request.content.strip()
     content_type = request.content_type.lower().strip()
 
-    # Validate content
+    # ------------------------------------------------------
+    # VALIDATE CONTENT
+    # ------------------------------------------------------
+
     if not content:
         raise HTTPException(
             status_code=400,
             detail="Message or URL cannot be empty"
         )
 
-    # Validate content type
+    # ------------------------------------------------------
+    # VALIDATE CONTENT TYPE
+    # ------------------------------------------------------
+
     if content_type not in ["sms", "email", "url"]:
         raise HTTPException(
             status_code=400,
             detail="Unsupported content type"
         )
 
-    # --------------------------------------------------
+    # ------------------------------------------------------
     # 7. SAVE SUBMISSION AND EXTRACT INDICATORS
-    # --------------------------------------------------
+    # ------------------------------------------------------
 
     try:
         submission_id = save_submission(
@@ -130,12 +144,15 @@ def analyze_message(request: AnalyzeRequest):
     except Exception as error:
         raise HTTPException(
             status_code=500,
-            detail=f"Could not save submission or indicators: {str(error)}"
+            detail=(
+                "Could not save submission or indicators: "
+                f"{str(error)}"
+            )
         )
 
-    # --------------------------------------------------
+    # ------------------------------------------------------
     # 8. SMS AND EMAIL ANALYSIS
-    # --------------------------------------------------
+    # ------------------------------------------------------
 
     if content_type in ["sms", "email"]:
 
@@ -172,9 +189,9 @@ def analyze_message(request: AnalyzeRequest):
                 detail=f"Message detection failed: {str(error)}"
             )
 
-    # --------------------------------------------------
+    # ------------------------------------------------------
     # 9. URL ANALYSIS
-    # --------------------------------------------------
+    # ------------------------------------------------------
 
     if content_type == "url":
 
