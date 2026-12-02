@@ -1,0 +1,16 @@
+pandas
+numpy
+scikit-learn
+fastapi
+uvicorn
+streamlit
+requests
+joblib
+sqlalchemy
+networkx
+pyvis
+phonenumbers
+email-validator
+pytest
+networkx
+matplotlib
