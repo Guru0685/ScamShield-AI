@@ -69,6 +69,7 @@ def get_dashboard_data():
                 s.id,
                 s.submission_type,
                 s.content_type,
+                s.title,
                 s.content,
                 CASE
                     WHEN EXISTS (
@@ -493,6 +494,32 @@ c6.metric("Average Risk Score", average_risk)
 
 st.divider()
 
+# Submission source metrics
+community_count = (
+    df["submission_type"]
+    .eq("community_report")
+    .sum()
+)
+
+individual_count = (
+    df["submission_type"]
+    .eq("individual_message")
+    .sum()
+)
+
+community_pending_count = (
+    df["submission_type"].eq("community_report")
+    & df["risk_score"].isna()
+).sum()
+
+source1, source2, source3 = st.columns(3)
+
+source1.metric("Community Reports", int(community_count))
+source2.metric("Individual Analyses", int(individual_count))
+source3.metric("Community Reports Pending", int(community_pending_count))
+
+st.divider()
+
 
 # ==========================================================
 # CHARTS
@@ -560,7 +587,7 @@ st.divider()
 
 st.subheader("🔎 Search and Filter Reports")
 
-search_col, type_col, risk_col = st.columns(3)
+search_col, type_col, risk_col, source_col = st.columns(4)
 
 with search_col:
 
@@ -581,6 +608,17 @@ with risk_col:
     selected_risk = st.selectbox(
         "Risk Level",
         ["All", "high", "medium", "low", "pending"]
+    )
+
+with source_col:
+
+    selected_source = st.selectbox(
+        "Submission Source",
+        [
+            "All",
+            "Community Reports",
+            "Individual Analyses"
+        ]
     )
 
 filtered = df.copy()
@@ -614,6 +652,16 @@ elif selected_risk != "All":
         == selected_risk
     ]
 
+if selected_source == "Community Reports":
+    filtered = filtered[
+        filtered["submission_type"] == "community_report"
+    ]
+
+elif selected_source == "Individual Analyses":
+    filtered = filtered[
+        filtered["submission_type"] == "individual_message"
+    ]
+
 
 # ==========================================================
 # RECENT REPORTS
@@ -626,6 +674,8 @@ if not filtered.empty:
     display_df = filtered[
         [
             "id",
+            "title",
+            "submission_type",
             "content_type",
             "status",
             "prediction",
@@ -635,8 +685,12 @@ if not filtered.empty:
         ]
     ].copy()
 
+    display_df["title"] = display_df["title"].fillna("Untitled")
+
     display_df.columns = [
         "Report ID",
+        "Title",
+        "Source",
         "Type",
         "Status",
         "ML Prediction",

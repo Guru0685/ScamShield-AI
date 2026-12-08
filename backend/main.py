@@ -11,7 +11,7 @@ from detection.classifier import classify_message
 from detection.risk_engine import analyze_risk
 from detection.url_analyzer import analyze_url
 
-# Reports API
+# Existing reports router (root-level routes folder)
 from routes.reports import router as reports_router
 
 
@@ -25,7 +25,7 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Register Reports API
+# Register existing Reports API
 app.include_router(reports_router)
 
 
@@ -79,7 +79,11 @@ def save_submission(content, content_type):
             (submission_type, content_type, content)
             VALUES (?, ?, ?)
             """,
-            ("individual_message", content_type, content)
+            (
+                "individual_message",
+                content_type,
+                content
+            )
         )
 
         submission_id = cursor.lastrowid
@@ -127,7 +131,7 @@ def analyze_message(request: AnalyzeRequest):
         )
 
     # ------------------------------------------------------
-    # 7. SAVE SUBMISSION AND EXTRACT INDICATORS
+    # SAVE SUBMISSION AND EXTRACT INDICATORS
     # ------------------------------------------------------
 
     try:
@@ -151,7 +155,7 @@ def analyze_message(request: AnalyzeRequest):
         )
 
     # ------------------------------------------------------
-    # 8. SMS AND EMAIL ANALYSIS
+    # SMS AND EMAIL ANALYSIS
     # ------------------------------------------------------
 
     if content_type in ["sms", "email"]:
@@ -164,7 +168,6 @@ def analyze_message(request: AnalyzeRequest):
                 ml_result["prediction"]
             )
 
-            # Save analysis result
             save_analysis(
                 submission_id=submission_id,
                 prediction=ml_result["prediction"],
@@ -190,7 +193,7 @@ def analyze_message(request: AnalyzeRequest):
             )
 
     # ------------------------------------------------------
-    # 9. URL ANALYSIS
+    # URL ANALYSIS
     # ------------------------------------------------------
 
     if content_type == "url":
@@ -209,7 +212,6 @@ def analyze_message(request: AnalyzeRequest):
                 )
             )
 
-            # Save URL analysis result
             save_analysis(
                 submission_id=submission_id,
                 prediction=f"url_{url_result['risk_level']}",

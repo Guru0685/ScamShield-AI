@@ -1,6 +1,11 @@
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
+
 from backend.database import get_connection
+from backend.indicator_extractor import save_submission_indicators
+
 
 router = APIRouter(
     prefix="/api/reports",
@@ -9,7 +14,100 @@ router = APIRouter(
 
 
 # ==========================================================
-# 1. GET ALL REPORTS
+# 1. REPORT REQUEST MODEL
+# ==========================================================
+
+class ReportCreate(BaseModel):
+    title: Optional[str] = None
+    content_type: Literal["sms", "email", "url"]
+    content: str = Field(..., min_length=1)
+
+
+# ==========================================================
+# 2. SUBMIT NEW REPORT
+# ==========================================================
+
+@router.post("/")
+def submit_report(request: ReportCreate):
+
+    content = request.content.strip()
+    title = request.title.strip() if request.title else None
+    content_type = request.content_type
+
+    if not content:
+        raise HTTPException(
+            status_code=400,
+            detail="Report content cannot be empty"
+        )
+
+    connection = get_connection()
+
+    try:
+        cursor = connection.cursor()
+
+        cursor.execute(
+            """
+            INSERT INTO submissions
+            (
+                submission_type,
+                content_type,
+                title,
+                content,
+                status
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "community_report",
+                content_type,
+                title,
+                content,
+                "submitted"
+            )
+        )
+
+        report_id = cursor.lastrowid
+
+        connection.commit()
+
+    except Exception as error:
+        connection.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not submit report: {str(error)}"
+        )
+
+    finally:
+        connection.close()
+
+    # Extract indicators after saving the report
+    try:
+        indicators = save_submission_indicators(
+            report_id,
+            content
+        )
+
+    except Exception as error:
+        return {
+            "message": "Report saved, but indicator extraction failed",
+            "report_id": report_id,
+            "status": "submitted",
+            "indicator_error": str(error)
+        }
+
+    return {
+        "message": "Report submitted successfully",
+        "report_id": report_id,
+        "title": title,
+        "content_type": content_type,
+        "status": "submitted",
+        "extracted_indicators": indicators
+    }
+
+
+# ==========================================================
+# 3. GET ALL REPORTS
 # ==========================================================
 
 @router.get("/")
@@ -71,7 +169,7 @@ def get_all_reports():
 
 
 # ==========================================================
-# 2. GET INDIVIDUAL REPORT
+# 4. GET INDIVIDUAL REPORT
 # ==========================================================
 
 @router.get("/{report_id}")
@@ -126,7 +224,6 @@ def get_report_details(report_id: int):
         report_data = dict(report)
 
         # Retrieve indicators
-
         cursor.execute("""
             SELECT
                 i.id,
@@ -144,7 +241,6 @@ def get_report_details(report_id: int):
         ]
 
         # Retrieve related reports
-
         cursor.execute("""
             SELECT
                 r.source_submission_id,
@@ -176,7 +272,7 @@ def get_report_details(report_id: int):
 
 
 # ==========================================================
-# 3. GET REPORT STATISTICS
+# 5. GET REPORT STATISTICS
 # ==========================================================
 
 @router.get("/stats/summary")
@@ -188,7 +284,6 @@ def get_report_statistics():
         cursor = connection.cursor()
 
         # Total reports
-
         cursor.execute("""
             SELECT COUNT(*) AS total
             FROM submissions
@@ -196,8 +291,7 @@ def get_report_statistics():
 
         total = cursor.fetchone()["total"]
 
-        # Analyzed reports: submissions with at least one analysis
-
+        # Analyzed reports
         cursor.execute("""
             SELECT COUNT(*) AS analyzed
             FROM submissions s
@@ -210,8 +304,7 @@ def get_report_statistics():
 
         analyzed = cursor.fetchone()["analyzed"]
 
-        # Pending reports: submissions without an analysis
-
+        # Pending reports
         cursor.execute("""
             SELECT COUNT(*) AS pending
             FROM submissions s
@@ -224,8 +317,7 @@ def get_report_statistics():
 
         pending = cursor.fetchone()["pending"]
 
-        # Risk distribution: latest analysis per report
-
+        # Risk distribution
         cursor.execute("""
             SELECT
                 latest.risk_level,
