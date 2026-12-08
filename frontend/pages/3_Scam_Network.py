@@ -41,8 +41,8 @@ st.set_page_config(
 st.title("🕸️ Scam Network Intelligence")
 
 st.caption(
-    "Investigate suspicious reports, shared indicators "
-    "and possible scam network connections."
+    "Explore reports connected by shared indicators or recorded relationships. "
+    "Connections are investigative leads, not proof of common ownership."
 )
 
 st.divider()
@@ -67,7 +67,15 @@ def load_network_data():
                 s.content_type,
                 s.title,
                 s.content,
-                s.status,
+                CASE
+                    WHEN EXISTS (
+                        SELECT 1
+                        FROM analyses ax
+                        WHERE ax.submission_id = s.id
+                    )
+                    THEN 'analyzed'
+                    ELSE s.status
+                END AS status,
                 s.created_at,
                 a.prediction,
                 a.risk_score,
@@ -75,7 +83,13 @@ def load_network_data():
                 a.explanation
             FROM submissions s
             LEFT JOIN analyses a
-                ON s.id = a.submission_id
+                ON a.id = (
+                    SELECT a2.id
+                    FROM analyses a2
+                    WHERE a2.submission_id = s.id
+                    ORDER BY a2.id DESC
+                    LIMIT 1
+                )
             ORDER BY s.id DESC
             """,
             connection
@@ -122,11 +136,11 @@ def load_network_data():
 # 5. BUILD NETWORK GRAPH
 # ----------------------------------------------------------
 
-def create_network_graph(indicators, selected_report=None):
+def create_network_graph(indicators, relationships=None, selected_report=None):
 
     graph = nx.Graph()
 
-    if indicators.empty:
+    if indicators.empty and (relationships is None or relationships.empty):
         return None, []
 
     # Add report and indicator nodes.
@@ -159,8 +173,39 @@ def create_network_graph(indicators, selected_report=None):
 
         graph.add_edge(
             report_node,
-            indicator_node
+            indicator_node,
+            relationship="shared_indicator"
         )
+
+    # Add explicitly recorded report-to-report relationships.
+    if relationships is not None and not relationships.empty:
+        for _, relationship in relationships.iterrows():
+            source_id = int(relationship["source_submission_id"])
+            target_id = int(relationship["target_submission_id"])
+
+            source_node = f"report_{source_id}"
+            target_node = f"report_{target_id}"
+
+            for report_id, report_node in (
+                (source_id, source_node),
+                (target_id, target_node)
+            ):
+                if not graph.has_node(report_node):
+                    graph.add_node(
+                        report_node,
+                        node_type="report",
+                        label=f"Report #{report_id}",
+                        details=f"Submission ID: {report_id}"
+                    )
+
+            graph.add_edge(
+                source_node,
+                target_node,
+                relationship=relationship.get(
+                    "relationship_type", "recorded_relationship"
+                ),
+                evidence=relationship.get("evidence_summary") or ""
+            )
 
     # Find connected groups containing multiple reports.
 
@@ -221,20 +266,27 @@ def create_network_graph(indicators, selected_report=None):
         "report": {
             "color": "#3B82F6",
             "size": 30
-        },
-        "url": {
-            "color": "#F59E0B",
-            "size": 25
-        },
-        "email": {
-            "color": "#10B981",
-            "size": 25
-        },
-        "phone": {
-            "color": "#A78BFA",
-            "size": 25
         }
     }
+
+    # Include every indicator type found in the database.
+    indicator_palette = [
+        "#F59E0B", "#10B981", "#A78BFA", "#EF4444",
+        "#06B6D4", "#EC4899", "#84CC16", "#F97316",
+        "#8B5CF6", "#14B8A6"
+    ]
+
+    observed_categories = sorted({
+        connected_graph.nodes[node].get("node_type", "indicator")
+        for node in connected_graph.nodes()
+        if connected_graph.nodes[node].get("node_type") != "report"
+    })
+
+    for index, category in enumerate(observed_categories):
+        node_categories[category] = {
+            "color": indicator_palette[index % len(indicator_palette)],
+            "size": 25
+        }
 
     node_traces = []
 
@@ -355,6 +407,12 @@ def create_network_graph(indicators, selected_report=None):
 
 try:
 
+    refresh_col, _ = st.columns([1, 5])
+    with refresh_col:
+        if st.button("🔄 Refresh Network Data"):
+            load_network_data.clear()
+            st.rerun()
+
     submissions, indicators, relationships = load_network_data()
 
     # ------------------------------------------------------
@@ -402,7 +460,12 @@ try:
                 for report_id in matching_reports
             )
 
-    col1, col2, col3, col4 = st.columns(4)
+    community_reports = (
+        submissions["submission_type"].eq("community_report").sum()
+        if "submission_type" in submissions.columns else 0
+    )
+
+    col1, col2, col3, col4, col5 = st.columns(5)
 
     col1.metric(
         "Total Reports",
@@ -422,6 +485,11 @@ try:
     col4.metric(
         "Relationships",
         total_relationships
+    )
+
+    col5.metric(
+        "Community Reports",
+        int(community_reports)
     )
 
     st.divider()
@@ -474,10 +542,12 @@ try:
             options=report_options,
             format_func=lambda report_id: (
                 f"Report #{report_id} — "
-                f"{submissions.loc[
-                    submissions['id'] == report_id,
-                    'content_type'
-                ].iloc[0]}"
+                f"{submissions.loc[submissions['id'] == report_id, 'content_type'].iloc[0]}"
+                + (
+                    f" — {str(submissions.loc[submissions['id'] == report_id, 'title'].iloc[0])[:45]}"
+                    if pd.notna(submissions.loc[submissions['id'] == report_id, 'title'].iloc[0])
+                    else ""
+                )
             )
         )
 
@@ -660,6 +730,7 @@ try:
 
     graph_figure, graph_components = create_network_graph(
         indicators,
+        relationships,
         selected_report if not submissions.empty else None
     )
 
@@ -678,9 +749,9 @@ try:
         )
 
         st.caption(
-            "Blue = Reports | Orange = URLs | "
-            "Green = Emails | Purple = Phone numbers | "
-            "Red = Currently selected report"
+            "Blue = Reports | Other node colors = indicator types "
+            "detected in your database | Red = currently selected report. "
+            "Edges represent shared indicators or recorded relationships."
         )
 
         st.info(
@@ -738,6 +809,7 @@ try:
                     "id",
                     "submission_type",
                     "content_type",
+                    "title",
                     "status",
                     "prediction",
                     "risk_score",
