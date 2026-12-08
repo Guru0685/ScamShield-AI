@@ -1,94 +1,94 @@
 # 🛡️ ScamShield AI – Real-Time Scam Detection & Threat Intelligence Platform
 
-\<p align="center">   \<strong>Detect scams. Analyze threats. Connect suspicious activities.\</strong> \</p>
+<p align="center">
+  <strong>Detect scams. Analyze threats. Connect suspicious activities.</strong>
+</p>
 
-\<p align="center">   An AI-powered platform designed to identify suspicious messages, analyze URLs, assess risk, and visualize connections between reported scam indicators. \</p>
+<p align="center">
+  An AI-powered platform for scam message detection, URL threat analysis, risk assessment, and scam network intelligence.
+</p>
 
 ---
 
 ## 🚀 Overview
 
-**ScamShield AI** is an AI-powered scam detection and threat intelligence platform that combines Machine Learning, rule-based risk assessment, URL reputation analysis, and network intelligence to help users investigate potential scams.
+**ScamShield AI** is an AI-powered scam detection and threat intelligence platform designed to help users identify suspicious messages, investigate potentially malicious URLs, assess scam-related risks, and explore connections between reported suspicious activities.
 
-The platform analyzes suspicious messages and URLs, identifies risk indicators, and connects related reports through shared information such as URLs, phone numbers, and email addresses.
+The platform combines Machine Learning, rule-based risk assessment, URL reputation analysis, and network intelligence into an interactive investigation dashboard.
 
-It provides an interactive dashboard for reviewing analysis results, exploring suspicious networks, and understanding potential scam campaigns.
+It aims to make digital threat investigation more understandable through explainable indicators, visual analytics, and connected report analysis.
 
 ## ✨ Key Features
 
 ### 1. AI-Based Message Detection
-
 - SMS spam classification using TF-IDF and Logistic Regression.
 - Text preprocessing and feature extraction.
-- Prediction of spam and legitimate messages.
-- Risk indicators and analysis results.
+- Classification of messages as spam or legitimate.
+- ML prediction results and supporting analysis.
 
 ### 2. Risk Assessment Engine
-
 - Rule-based scam risk scoring.
-- Identification of suspicious patterns and indicators.
+- Detection of suspicious message patterns.
+- Identification of risk indicators.
 - Risk-level classification.
 - Actionable safety recommendations.
 
 ### 3. URL Threat Analysis
-
 - Suspicious URL analysis.
-- URL reputation checking through VirusTotal API v3.
-- Threat information retrieval from available reports.
+- URL reputation checking using VirusTotal API v3.
+- Retrieval of available threat intelligence information.
 - Identification of potentially malicious links.
 
 ### 4. Scam Network Intelligence
-
-- Network visualization using NetworkX.
+- Interactive network visualization using NetworkX.
 - Identification of shared suspicious indicators.
 - Connections between related reports.
-- Interactive investigation of suspicious entities.
+- Investigation of suspicious entities.
 
 ### 5. Campaign Intelligence
-
 - Groups reports connected through shared indicators.
-- Helps investigate potentially related scam activity.
+- Helps investigate potentially related scam activities.
 - Displays connected reports for further analysis.
+- Supports investigation of patterns across multiple submissions.
 
 ### 6. Interactive Dashboard
-
 - Scam report statistics and analytics.
 - Risk distribution visualizations.
-- Recent submissions and investigation details.
+- Recent reports and investigation details.
 - Interactive charts and network graphs.
 - PDF investigation report generation.
 
 ## 🧠 Machine Learning Model
 
-The message classification module uses:
+The message classification module uses a Machine Learning pipeline based on:
 
-| Component           | Technology          |
-| ------------------- | ------------------- |
-| Text processing     | TF-IDF Vectorizer   |
-| Classification      | Logistic Regression |
-| ML framework        | Scikit-learn        |
-| Dataset             | SMS Spam Collection |
-| Model serialization | Joblib              |
+| Component | Technology |
+|---|---|
+| Text preprocessing | TF-IDF Vectorizer |
+| Classification algorithm | Logistic Regression |
+| ML framework | Scikit-learn |
+| Dataset | SMS Spam Collection |
+| Model serialization | Joblib |
 
-**Reported model accuracy: 97.97%** on the project's held-out SMS classification dataset.
+**Reported accuracy: 97.97%**
 
-This result applies to that evaluation dataset and should not be interpreted as guaranteed real-world scam detection accuracy.
+This accuracy was obtained on the project's held-out SMS classification dataset. It should not be interpreted as guaranteed real-world scam detection accuracy.
 
 ## 🛠️ Technology Stack
 
-| Category             | Technologies                              |
-| -------------------- | ----------------------------------------- |
-| Programming Language | Python                                    |
-| Machine Learning     | Scikit-learn, TF-IDF, Logistic Regression |
-| Backend              | FastAPI                                   |
-| Frontend             | Streamlit                                 |
-| Database             | SQLite, SQLAlchemy                        |
-| Data Processing      | Pandas, NumPy                             |
-| Network Analysis     | NetworkX, PyVis                           |
-| Visualization        | Matplotlib, Plotly                        |
-| Threat Intelligence  | VirusTotal API v3                         |
-| Testing              | Pytest                                    |
-| Model Storage        | Joblib                                    |
+| Category | Technologies |
+|---|---|
+| Programming Language | Python |
+| Machine Learning | Scikit-learn, TF-IDF, Logistic Regression |
+| Backend | FastAPI |
+| Frontend | Streamlit |
+| Database | SQLite, SQLAlchemy |
+| Data Processing | Pandas, NumPy |
+| Network Analysis | NetworkX |
+| Visualization | Matplotlib, Plotly |
+| Threat Intelligence | VirusTotal API v3 |
+| Testing | Pytest |
+| Model Storage | Joblib |
 
 ## 🏗️ Project Structure
 
@@ -96,8 +96,7 @@ This result applies to that evaluation dataset and should not be interpreted as 
 ScamShield-AI/
 │
 ├── backend/          # Backend services and database
-├── data/
-│   └── raw/          # Raw datasets
+├── data/             # Project datasets
 ├── detection/        # Scam detection and risk analysis
 ├── frontend/         # Streamlit interface
 ├── models/           # Trained ML models
@@ -137,7 +136,7 @@ cd ScamShield-AI
 python -m venv venv
 ```
 
-Activate it:
+Activate the environment:
 
 **Windows**
 
@@ -157,46 +156,48 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 5. Configure API credentials
+### 5. Configure VirusTotal API
 
 Configure your VirusTotal API key using the environment variable or configuration method expected by the application.
 
-Do not commit API keys, passwords, database credentials, or other secrets to GitHub.
+Never upload API keys, passwords, or other private credentials to GitHub.
 
 ## ▶️ Running the Application
 
-The project contains a FastAPI backend and Streamlit frontend.
+ScamShield AI includes a FastAPI backend and a Streamlit frontend.
 
-**Start the backend:**
+### Start the FastAPI backend
 
 ```bash
 uvicorn backend.main:app --reload
 ```
 
-**Open the API documentation:**
+### Access API documentation
+
+Open the following address in your browser:
 
 ```text
 http://127.0.0.1:8000/docs
 ```
 
-**Start the Streamlit frontend:**
+### Start the Streamlit frontend
 
 ```bash
 streamlit run frontend/app.py
 ```
 
-Check the actual Streamlit entry-point filename in the `frontend/` directory before running the command.
+Check the actual entry-point filenames in your project folders before running these commands.
 
 ## 🔌 API Endpoints
 
-The backend provides analysis and report-management endpoints.
+The backend includes the following API endpoints:
 
-| Method | Endpoint                     | Purpose                     |
-| ------ | ---------------------------- | --------------------------- |
-| POST   | `/api/analyze`               | Analyze a submitted message |
-| GET    | `/api/reports/`              | Retrieve reports            |
-| GET    | `/api/reports/{report_id}`   | Retrieve a specific report  |
-| GET    | `/api/reports/stats/summary` | Retrieve report statistics  |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/analyze` | Analyze a submitted message |
+| GET | `/api/reports/` | Retrieve submitted reports |
+| GET | `/api/reports/{report_id}` | Retrieve a specific report |
+| GET | `/api/reports/stats/summary` | Retrieve report statistics |
 
 Interactive API documentation is available through FastAPI Swagger UI at `/docs` when the backend is running.
 
@@ -212,23 +213,38 @@ pytest
 
 - Advanced NLP and transformer-based scam detection.
 - Improved multilingual scam message classification.
-- Real-time threat intelligence integrations.
+- Additional real-time threat intelligence integrations.
 - Enhanced explainable AI capabilities.
-- More advanced scam campaign correlation.
-- Improved reporting and investigation workflows.
+- Advanced scam campaign correlation.
+- Improved investigation and reporting workflows.
 
 ## ⚠️ Disclaimer
 
-ScamShield AI is an educational and investigative assistance project. Its predictions, risk scores, and network associations are not proof that a message, URL, report, or person is malicious. Always verify suspicious activity through trusted channels.
+ScamShield AI is an educational and investigative assistance project.
 
-## 👨‍💻 Project Information
+Its predictions, risk scores, and network associations are not proof that a message, URL, report, or person is malicious. Users should independently verify suspicious activity through trusted channels.
 
-**Project:** ScamShield AI – Real-Time Scam Detection & Threat Intelligence
+## 👥 Team – Multiverse Minds
 
-**Domain:** Artificial Intelligence | Machine Learning | Cybersecurity
+ScamShield AI was developed collaboratively by **Team Multiverse Minds**, a two-member project team.
 
-**GitHub:** [https://github.com/Guru0685/ScamShield-AI](https://github.com/Guru0685/ScamShield-AI)
+## 📌 Project Information
+
+| Detail | Information |
+|---|---|
+| Project Name | ScamShield AI |
+| Project Domain | Artificial Intelligence, Machine Learning & Cybersecurity |
+| Project Type | AI-Powered Scam Detection Platform |
+| Team Name | Multiverse Minds |
+| Team Size | 2 Members |
+| Repository | [ScamShield AI on GitHub](https://github.com/Guru0685/ScamShield-AI) |
 
 ---
 
-\<p align="center">   \<strong>Built with Python, Machine Learning, and a focus on safer digital communication.\</strong> \</p>
+<p align="center">
+  <strong>Built collaboratively by Team Multiverse Minds.</strong>
+</p>
+
+<p align="center">
+  <em>Building safer digital experiences through AI and Machine Learning.</em>
+</p>
