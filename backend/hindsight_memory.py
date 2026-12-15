@@ -5,9 +5,13 @@ with automatic local SQLite + heuristic fallback for offline or keyless demos.
 
 from __future__ import annotations
 
+import asyncio
+import atexit
+import inspect
 import json
 import os
 import re
+import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -15,6 +19,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from backend.database import get_connection
+from backend.indicator_extractor import extract_indicators
 
 load_dotenv()
 
@@ -27,6 +32,107 @@ except ImportError:  # pragma: no cover - optional at import if not installed
 DEFAULT_HINDSIGHT_BASE_URL = "https://api.hindsight.vectorize.io"
 DEFAULT_BANK_ID = "scamshield-prod"
 BLANK_DEMO_BANK_ID = "scamshield-blank-demo"
+
+_CLIENT_CACHE: dict[tuple[int, str, str | None], Any] = {}
+_CLIENT_CACHE_LOCK = threading.Lock()
+_HINDSIGHT_LOOP: asyncio.AbstractEventLoop | None = None
+_HINDSIGHT_LOOP_THREAD: threading.Thread | None = None
+
+
+def _ensure_hindsight_loop() -> asyncio.AbstractEventLoop:
+    """Return a shared daemon event loop for async Hindsight SDK calls across threads."""
+    global _HINDSIGHT_LOOP, _HINDSIGHT_LOOP_THREAD
+    with _CLIENT_CACHE_LOCK:
+        if _HINDSIGHT_LOOP is None or _HINDSIGHT_LOOP.is_closed():
+            loop = asyncio.new_event_loop()
+            ready = threading.Event()
+
+            def _runner() -> None:
+                asyncio.set_event_loop(loop)
+                ready.set()
+                loop.run_forever()
+
+            thread = threading.Thread(
+                target=_runner,
+                name="scamshield-hindsight-loop",
+                daemon=True,
+            )
+            thread.start()
+            ready.wait(timeout=5.0)
+            _HINDSIGHT_LOOP = loop
+            _HINDSIGHT_LOOP_THREAD = thread
+        return _HINDSIGHT_LOOP
+
+
+def _call_hindsight(
+    client: Any,
+    sync_method: str,
+    async_method: str,
+    timeout: float = 35.0,
+    **kwargs: Any,
+) -> Any:
+    """
+    Invoke async Hindsight methods on the shared background loop when available so one
+    cached aiohttp-backed client works safely across FastAPI worker threads. Falls back
+    to the synchronous method for mock/test clients.
+    """
+    async_fn = getattr(client, async_method, None)
+    if async_fn is not None and inspect.iscoroutinefunction(async_fn):
+        loop = _ensure_hindsight_loop()
+        future = asyncio.run_coroutine_threadsafe(async_fn(**kwargs), loop)
+        return future.result(timeout=timeout)
+    sync_fn = getattr(client, sync_method)
+    return sync_fn(**kwargs)
+
+
+def close_hindsight_clients() -> None:
+    """Close all cached Hindsight clients and stop the shared background loop."""
+    global _HINDSIGHT_LOOP, _HINDSIGHT_LOOP_THREAD
+    with _CLIENT_CACHE_LOCK:
+        clients = list(_CLIENT_CACHE.values())
+        _CLIENT_CACHE.clear()
+        loop = _HINDSIGHT_LOOP
+        thread = _HINDSIGHT_LOOP_THREAD
+
+    for client in clients:
+        try:
+            aclose_fn = getattr(client, "aclose", None)
+            if (
+                loop is not None
+                and not loop.is_closed()
+                and aclose_fn is not None
+                and inspect.iscoroutinefunction(aclose_fn)
+            ):
+                asyncio.run_coroutine_threadsafe(aclose_fn(), loop).result(timeout=10.0)
+            elif hasattr(client, "close"):
+                client.close()
+        except Exception:
+            pass
+
+    if loop is not None and not loop.is_closed():
+        try:
+            loop.call_soon_threadsafe(loop.stop)
+        except Exception:
+            pass
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=2.0)
+    if loop is not None and not loop.is_closed():
+        try:
+            loop.close()
+        except Exception:
+            pass
+
+    with _CLIENT_CACHE_LOCK:
+        _HINDSIGHT_LOOP = None
+        _HINDSIGHT_LOOP_THREAD = None
+
+
+def reset_hindsight_client_cache() -> None:
+    """Reset cached Hindsight clients (intended for test isolation)."""
+    close_hindsight_clients()
+
+
+atexit.register(close_hindsight_clients)
 
 
 def ensure_memory_tables() -> None:
@@ -97,7 +203,7 @@ def _get_hindsight_config() -> tuple[str, str | None, bool]:
 
 def get_hindsight_client() -> tuple[Any | None, dict[str, Any]]:
     """
-    Instantiate a Hindsight client if configured; otherwise return (None, status_info).
+    Return a cached Hindsight client if configured; otherwise return (None, status_info).
     """
     base_url, api_key, configured = _get_hindsight_config()
     if Hindsight is None:
@@ -114,8 +220,14 @@ def get_hindsight_client() -> tuple[Any | None, dict[str, Any]]:
             "reason": "HINDSIGHT_API_KEY not set (using local SQLite memory bank)",
             "base_url": base_url,
         }
+
+    cache_key = (id(Hindsight), base_url.rstrip("/"), api_key)
     try:
-        client = Hindsight(base_url=base_url, api_key=api_key, timeout=15.0)
+        with _CLIENT_CACHE_LOCK:
+            client = _CLIENT_CACHE.get(cache_key)
+            if client is None:
+                client = Hindsight(base_url=base_url, api_key=api_key, timeout=30.0)
+                _CLIENT_CACHE[cache_key] = client
         return client, {
             "enabled": True,
             "mode": "hindsight_cloud" if api_key else "hindsight_local",
@@ -129,6 +241,136 @@ def get_hindsight_client() -> tuple[Any | None, dict[str, Any]]:
             "reason": f"Hindsight client init failed: {exc}",
             "base_url": base_url,
         }
+
+
+def _is_bank_not_found_error(exc: Exception) -> bool:
+    status = getattr(exc, "status", None)
+    if status == 404:
+        return True
+    msg = str(exc).lower()
+    return "not found" in msg and ("404" in msg or "bank" in msg)
+
+
+def _extract_feedback_and_verdict(
+    metadata: dict[str, Any], tags: list[str]
+) -> tuple[str | None, str | None]:
+    user_feedback = metadata.get("user_feedback")
+    verdict = metadata.get("verdict")
+    tags_lower = [str(t).strip().lower() for t in (tags or []) if t]
+
+    if not verdict:
+        for tag in tags_lower:
+            if tag.startswith("verdict:"):
+                parsed_verdict = tag.split(":", 1)[1].strip().upper()
+                if parsed_verdict:
+                    verdict = parsed_verdict
+                    break
+
+    if not user_feedback:
+        if any(
+            t in {"false_positive", "false_positive_safe", "safe", "legitimate", "ham"}
+            for t in tags_lower
+        ):
+            user_feedback = "false_positive"
+        elif any(t in {"confirmed_scam", "scam", "spam"} for t in tags_lower):
+            user_feedback = "confirmed_scam"
+        elif "user_feedback" in tags_lower and verdict:
+            if str(verdict).upper() == "SAFE":
+                user_feedback = "false_positive"
+            elif str(verdict).upper() in {"SCAM", "SUSPICIOUS"}:
+                user_feedback = "confirmed_scam"
+
+    if not verdict and user_feedback:
+        fb_lower = str(user_feedback).strip().lower()
+        if fb_lower in {"safe", "false_positive", "false_positive_safe", "legitimate", "ham"}:
+            verdict = "SAFE"
+        elif fb_lower in {"scam", "confirmed_scam", "spam"}:
+            verdict = "SCAM"
+
+    return (
+        str(user_feedback) if user_feedback else None,
+        str(verdict).upper() if verdict else None,
+    )
+
+
+def _compute_shared_entities(
+    message: str,
+    extracted_entities: list[dict[str, Any]] | None,
+    item_entities: list[str] | None,
+    response_entities: Any,
+    item_text: str,
+    item_tags: list[str],
+    metadata: dict[str, Any],
+) -> list[str]:
+    incoming_vals = _extract_entity_values(extracted_entities)
+    if not incoming_vals and message:
+        incoming_vals = _extract_entity_values(extract_indicators(message))
+
+    recalled_item_entities = [str(e).strip() for e in (item_entities or []) if str(e).strip()]
+    response_entity_names: list[str] = []
+    if isinstance(response_entities, dict):
+        for key, val in response_entities.items():
+            canonical = getattr(val, "canonical_name", None)
+            if isinstance(val, dict):
+                canonical = val.get("canonical_name")
+            candidate = canonical or key
+            if candidate and str(candidate).strip():
+                response_entity_names.append(str(candidate).strip())
+    elif isinstance(response_entities, list):
+        for val in response_entities:
+            if val and str(val).strip():
+                response_entity_names.append(str(val).strip())
+
+    recalled_extracted = _extract_entity_values(extract_indicators(item_text))
+    recalled_pool = recalled_item_entities + recalled_extracted
+    recalled_pool_lower = {e.lower() for e in recalled_pool}
+
+    haystack = " ".join(
+        [
+            item_text,
+            *recalled_item_entities,
+            *[str(t) for t in (item_tags or [])],
+            str(metadata.get("correction_note") or ""),
+            str(metadata.get("scam_category") or ""),
+        ]
+    ).lower()
+
+    matched: list[str] = []
+    seen_lower: set[str] = set()
+
+    def _add(val: str) -> None:
+        cleaned = str(val).strip()
+        if cleaned and cleaned.lower() not in seen_lower:
+            seen_lower.add(cleaned.lower())
+            matched.append(cleaned)
+
+    for val in incoming_vals:
+        low = val.lower()
+        if low in recalled_pool_lower or low in haystack:
+            _add(val)
+
+    msg_lower = (message or "").lower()
+    for ent in recalled_item_entities + recalled_extracted:
+        low = ent.lower()
+        if len(low) >= 4 and low in msg_lower:
+            _add(ent)
+
+    if matched:
+        return matched
+
+    # Fall back to salient entities extracted from the recalled memory so citations/tables
+    # remain informative even for semantic-only recalls.
+    for ent in recalled_extracted:
+        _add(ent)
+    if not matched:
+        generic_noise = {"user", "scamshield", "scam", "sms", "email", "url", "upi"}
+        specific_entities = [e for e in recalled_item_entities if e.lower() not in generic_noise]
+        for ent in (specific_entities or recalled_item_entities):
+            _add(ent)
+    if not matched:
+        for ent in response_entity_names:
+            _add(ent)
+    return matched[:5]
 
 
 def _tokenize(text: str) -> set[str]:
@@ -167,7 +409,11 @@ def _build_episode_text(
     agent = analysis_result.get("agent_investigation") or {}
 
     findings = risk.get("findings") or url_analysis.get("findings") or []
-    risk_score = risk.get("risk_score", url_analysis.get("risk_score", 0))
+    risk_score = (
+        agent.get("risk_score")
+        if agent.get("risk_score") is not None
+        else risk.get("risk_score", url_analysis.get("risk_score", 0))
+    )
     verdict = agent.get("verdict") or (
         "SCAM"
         if str(ml.get("prediction", "")).lower() == "spam" or float(risk_score or 0) >= 60
@@ -231,7 +477,8 @@ def _store_local_episode(
     user_feedback: dict[str, Any] | None,
     synced: bool,
     timestamp: str | None = None,
-) -> int:
+    dedupe_by_content: bool = False,
+) -> tuple[int, bool]:
     ensure_memory_tables()
     risk = analysis_result.get("risk_assessment") or {}
     url_analysis = analysis_result.get("url_analysis") or {}
@@ -265,10 +512,32 @@ def _store_local_episode(
     scam_category = analysis_result.get("scam_category") or (
         ", ".join(str(f) for f in findings[:3]) if findings else "general"
     )
+    content_str = str(analysis_result.get("content") or "")
 
     connection = get_connection()
     try:
         cursor = connection.cursor()
+        if dedupe_by_content:
+            cursor.execute(
+                """
+                SELECT id, synced_to_hindsight FROM memory_episodes
+                WHERE bank_id = ? AND content = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (bank_id, content_str),
+            )
+            existing = cursor.fetchone()
+            if existing is not None:
+                existing_id = int(existing["id"])
+                if synced and not existing["synced_to_hindsight"]:
+                    cursor.execute(
+                        "UPDATE memory_episodes SET synced_to_hindsight = 1 WHERE id = ?",
+                        (existing_id,),
+                    )
+                    connection.commit()
+                return existing_id, False
+
         if timestamp:
             cursor.execute(
                 """
@@ -284,7 +553,7 @@ def _store_local_episode(
                     bank_id,
                     analysis_result.get("submission_id"),
                     str(analysis_result.get("content_type") or "sms"),
-                    str(analysis_result.get("content") or ""),
+                    content_str,
                     summary,
                     str(scam_category),
                     str(verdict),
@@ -313,7 +582,7 @@ def _store_local_episode(
                     bank_id,
                     analysis_result.get("submission_id"),
                     str(analysis_result.get("content_type") or "sms"),
-                    str(analysis_result.get("content") or ""),
+                    content_str,
                     summary,
                     str(scam_category),
                     str(verdict),
@@ -339,14 +608,14 @@ def _store_local_episode(
                 (
                     bank_id,
                     analysis_result.get("submission_id"),
-                    str(analysis_result.get("content") or ""),
+                    content_str,
                     str(analysis_result.get("content_type") or "sms"),
                     feedback_verdict or "unknown",
                     correction_note,
                 ),
             )
         connection.commit()
-        return int(episode_id)
+        return int(episode_id), True
     finally:
         connection.close()
 
@@ -356,6 +625,8 @@ def retain_scam_episode(
     analysis_result: dict[str, Any],
     user_feedback: dict[str, Any] | None = None,
     timestamp: str | None = None,
+    document_id: str | None = None,
+    dedupe_local: bool = False,
 ) -> dict[str, Any]:
     """
     Retain an analyzed message or user feedback lesson into Hindsight and local SQLite.
@@ -381,10 +652,12 @@ def retain_scam_episode(
             }
             if timestamp:
                 kwargs["timestamp"] = timestamp
-            if analysis_result.get("submission_id") is not None and not user_feedback:
+            if document_id:
+                kwargs["document_id"] = document_id
+            elif analysis_result.get("submission_id") is not None and not user_feedback:
                 kwargs["document_id"] = f"submission-{analysis_result['submission_id']}"
 
-            resp = client.retain(**kwargs)
+            resp = _call_hindsight(client, "retain", "aretain", timeout=45.0, **kwargs)
             synced = bool(getattr(resp, "success", True))
             hindsight_response = {
                 "success": synced,
@@ -394,19 +667,21 @@ def retain_scam_episode(
         except Exception as exc:
             hindsight_error = str(exc)
 
-    local_id = _store_local_episode(
+    local_id, inserted_new = _store_local_episode(
         bank_id=safe_bank,
         analysis_result=analysis_result,
         summary=episode_text,
         user_feedback=user_feedback,
         synced=synced,
         timestamp=timestamp,
+        dedupe_by_content=dedupe_local,
     )
 
     return {
         "retained": True,
         "bank_id": safe_bank,
         "local_episode_id": local_id,
+        "local_inserted": inserted_new,
         "synced_to_hindsight": synced,
         "mode": status_info["mode"] if synced else "local_fallback",
         "hindsight_error": hindsight_error,
@@ -516,36 +791,55 @@ def recall_threat_context(
 
     if client is not None:
         try:
-            resp = client.recall(
+            resp = _call_hindsight(
+                client,
+                "recall",
+                "arecall",
+                timeout=30.0,
                 bank_id=safe_bank,
                 query=query,
                 budget="mid",
                 max_tokens=2048,
                 include_entities=True,
             )
+            response_entities = getattr(resp, "entities", None)
             for item in getattr(resp, "results", []) or []:
                 scores = getattr(item, "scores", None)
                 final_score = None
                 if scores is not None:
-                    final_score = (
-                        getattr(scores, "final", None)
-                        or getattr(scores, "reranker", None)
-                        or getattr(scores, "semantic", None)
-                        or getattr(scores, "keyword", None)
-                    )
+                    for attr in ("final", "reranker", "semantic", "keyword"):
+                        val = getattr(scores, attr, None)
+                        if val is not None:
+                            final_score = val
+                            break
                 metadata = getattr(item, "metadata", None) or {}
+                item_tags = list(getattr(item, "tags", None) or [])
+                item_text = str(getattr(item, "text", "") or "")
+                item_entities = list(getattr(item, "entities", None) or [])
+                user_feedback, verdict = _extract_feedback_and_verdict(metadata, item_tags)
+                shared_entities = _compute_shared_entities(
+                    message=message,
+                    extracted_entities=extracted_entities,
+                    item_entities=item_entities,
+                    response_entities=response_entities,
+                    item_text=item_text,
+                    item_tags=item_tags,
+                    metadata=metadata,
+                )
                 hindsight_memories.append(
                     {
                         "id": str(getattr(item, "id", "")),
-                        "text": getattr(item, "text", ""),
+                        "text": item_text,
                         "type": getattr(item, "type", "experience"),
                         "relevance_score": round(float(final_score), 3)
                         if final_score is not None
                         else 0.85,
+                        "shared_entities": shared_entities,
                         "context": getattr(item, "context", None),
                         "metadata": metadata,
-                        "tags": getattr(item, "tags", None) or [],
-                        "user_feedback": metadata.get("user_feedback"),
+                        "tags": item_tags,
+                        "verdict": verdict,
+                        "user_feedback": user_feedback,
                         "correction_note": metadata.get("correction_note"),
                         "created_at": str(
                             getattr(item, "mentioned_at", None)
@@ -556,8 +850,13 @@ def recall_threat_context(
                     }
                 )
         except Exception as exc:
-            hindsight_error = str(exc)
-            mode = "local_fallback"
+            if _is_bank_not_found_error(exc):
+                hindsight_memories = []
+                hindsight_error = None
+                mode = status_info["mode"]
+            else:
+                hindsight_error = str(exc)
+                mode = "local_fallback"
 
     local_memories = _recall_local_episodes(
         safe_bank, message, extracted_entities=extracted_entities, limit=limit
@@ -713,7 +1012,11 @@ def reflect_threat_patterns(
 
     if client is not None:
         try:
-            resp = client.reflect(
+            resp = _call_hindsight(
+                client,
+                "reflect",
+                "areflect",
+                timeout=45.0,
                 bank_id=safe_bank,
                 query=query,
                 budget="mid",
@@ -729,7 +1032,11 @@ def reflect_threat_patterns(
                     mem_text = getattr(mem, "text", None) or str(mem)
                     based_on_memories.append(mem_text)
         except Exception as exc:
-            hindsight_error = str(exc)
+            if _is_bank_not_found_error(exc):
+                hindsight_error = None
+                mode = status_info["mode"]
+            else:
+                hindsight_error = str(exc)
 
     return {
         "bank_id": safe_bank,
@@ -750,13 +1057,14 @@ def reflect_threat_patterns(
 def seed_demo_history(bank_id: str = DEFAULT_BANK_ID) -> dict[str, Any]:
     """
     Populate realistic multi-day Indian scam & false-positive episodes into the memory bank
-    so judges can demonstrate multi-week learning immediately.
+    so judges can demonstrate multi-week learning immediately (idempotent per bank_id).
     """
     safe_bank = sanitize_bank_id(bank_id)
     now = datetime.now(timezone.utc)
 
     demo_episodes = [
         {
+            "seed_id": "scamshield-seed-01",
             "days_ago": 5,
             "analysis_result": {
                 "content_type": "sms",
@@ -799,6 +1107,7 @@ def seed_demo_history(bank_id: str = DEFAULT_BANK_ID) -> dict[str, Any]:
             },
         },
         {
+            "seed_id": "scamshield-seed-02",
             "days_ago": 3,
             "analysis_result": {
                 "content_type": "sms",
@@ -840,6 +1149,7 @@ def seed_demo_history(bank_id: str = DEFAULT_BANK_ID) -> dict[str, Any]:
             },
         },
         {
+            "seed_id": "scamshield-seed-03",
             "days_ago": 2,
             "analysis_result": {
                 "content_type": "sms",
@@ -886,66 +1196,140 @@ def seed_demo_history(bank_id: str = DEFAULT_BANK_ID) -> dict[str, Any]:
             },
         },
         {
+            "seed_id": "scamshield-seed-04",
             "days_ago": 1,
             "analysis_result": {
                 "content_type": "email",
                 "content": (
-                    "University Exam Cell Reminder: Semester examination fee window closes Friday 5 PM. "
-                    "Pay via official portal https://epayments.osmania.ac.in/fee-desk or contact examcell@osmania.ac.in."
+                    "University Exam Cell Reminder: Semester lab and examination fee — pay now via "
+                    "official portal https://portal.university.edu/pay before 5 PM or contact examcell@university.edu."
                 ),
                 "scam_category": "legitimate_university_alert",
                 "extracted_indicators": [
                     {
                         "indicator_type": "url",
-                        "display_value": "https://epayments.osmania.ac.in/fee-desk",
-                        "normalized_value": "https://epayments.osmania.ac.in/fee-desk",
+                        "display_value": "https://portal.university.edu/pay",
+                        "normalized_value": "https://portal.university.edu/pay",
                     },
                     {
                         "indicator_type": "domain",
-                        "display_value": "epayments.osmania.ac.in",
-                        "normalized_value": "epayments.osmania.ac.in",
+                        "display_value": "portal.university.edu",
+                        "normalized_value": "portal.university.edu",
                     },
                     {
                         "indicator_type": "email",
-                        "display_value": "examcell@osmania.ac.in",
-                        "normalized_value": "examcell@osmania.ac.in",
+                        "display_value": "examcell@university.edu",
+                        "normalized_value": "examcell@university.edu",
                     },
                 ],
-                "ml_analysis": {"prediction": "ham", "confidence": 0.62},
+                "ml_analysis": {"prediction": "ham", "confidence": 0.78},
                 "risk_assessment": {
-                    "risk_score": 40,
+                    "risk_score": 55,
                     "risk_level": "medium",
-                    "findings": ["payment_request", "suspicious_link"],
+                    "findings": ["urgency", "payment_request", "suspicious_link"],
                 },
                 "agent_investigation": {
                     "verdict": "SAFE",
-                    "risk_score": 10,
-                    "reasoning": "User verified official .ac.in university fee portal.",
+                    "risk_score": 5,
+                    "reasoning": "User verified official institutional fee portal portal.university.edu/pay.",
                 },
                 "source": "demo_seed",
             },
             "user_feedback": {
-                "user_verdict": "safe",
+                "user_verdict": "false_positive",
                 "correction_note": (
-                    "Actually safe — this is my official university exam fee portal (epayments.osmania.ac.in / examcell@osmania.ac.in)."
+                    "Actually safe — official university semester and exam fee portal "
+                    "(portal.university.edu/pay / examcell@university.edu)."
                 ),
             },
         },
     ]
 
-    results = []
+    client, status_info = get_hindsight_client()
+    batch_items: list[dict[str, Any]] = []
+    prepared: list[tuple[dict[str, Any], str, str]] = []
     for episode in demo_episodes:
         ts = (now - timedelta(days=episode["days_ago"])).isoformat()
-        res = retain_scam_episode(
-            bank_id=safe_bank,
-            analysis_result=episode["analysis_result"],
-            user_feedback=episode["user_feedback"],
-            timestamp=ts,
+        episode_text, context_label, metadata, tags = _build_episode_text(
+            episode["analysis_result"], user_feedback=episode["user_feedback"]
         )
-        results.append(res)
+        batch_items.append(
+            {
+                "content": episode_text,
+                "context": context_label,
+                "metadata": metadata,
+                "tags": tags,
+                "timestamp": ts,
+                "document_id": f"{safe_bank}-{episode['seed_id']}",
+            }
+        )
+        prepared.append((episode, episode_text, ts))
+
+    batch_synced = False
+    batch_error = None
+    batch_response = None
+    if client is not None and (
+        hasattr(client, "retain_batch") or hasattr(client, "aretain_batch")
+    ):
+        try:
+            resp = _call_hindsight(
+                client,
+                "retain_batch",
+                "aretain_batch",
+                timeout=45.0,
+                bank_id=safe_bank,
+                items=batch_items,
+            )
+            batch_synced = bool(getattr(resp, "success", True))
+            batch_response = {
+                "success": batch_synced,
+                "items_count": getattr(resp, "items_count", len(batch_items)),
+                "operation_id": getattr(resp, "operation_id", None),
+            }
+        except Exception as exc:
+            batch_error = str(exc)
+
+    results: list[dict[str, Any]] = []
+    if batch_synced:
+        for episode, episode_text, ts in prepared:
+            local_id, inserted_new = _store_local_episode(
+                bank_id=safe_bank,
+                analysis_result=episode["analysis_result"],
+                summary=episode_text,
+                user_feedback=episode["user_feedback"],
+                synced=True,
+                timestamp=ts,
+                dedupe_by_content=True,
+            )
+            results.append(
+                {
+                    "retained": True,
+                    "bank_id": safe_bank,
+                    "local_episode_id": local_id,
+                    "local_inserted": inserted_new,
+                    "synced_to_hindsight": True,
+                    "mode": status_info["mode"],
+                    "hindsight_error": None,
+                    "hindsight_response": batch_response,
+                }
+            )
+    else:
+        for episode, _, ts in prepared:
+            res = retain_scam_episode(
+                bank_id=safe_bank,
+                analysis_result=episode["analysis_result"],
+                user_feedback=episode["user_feedback"],
+                timestamp=ts,
+                document_id=f"{safe_bank}-{episode['seed_id']}",
+                dedupe_local=True,
+            )
+            if batch_error and not res.get("hindsight_error"):
+                res["hindsight_error"] = batch_error
+            results.append(res)
 
     return {
         "seeded": len(results),
+        "newly_inserted": sum(1 for r in results if r.get("local_inserted")),
         "bank_id": safe_bank,
         "hindsight_synced_count": sum(1 for r in results if r.get("synced_to_hindsight")),
         "details": results,

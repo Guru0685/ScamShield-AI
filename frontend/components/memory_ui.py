@@ -162,7 +162,7 @@ def render_live_memory_bank_tab(
                 seed_resp = requests.post(
                     f"{api_base}/api/memory/seed",
                     json={"bank_id": bank_id},
-                    timeout=30,
+                    timeout=60,
                 )
                 if seed_resp.status_code == 200:
                     seed_data = seed_resp.json()

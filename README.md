@@ -118,19 +118,19 @@ streamlit run frontend/app.py
 ## ⏱️ 60-Second Hackathon Demo Script
 
 1. **Seed Multi-Day Memory (10s):**
-   - Open Streamlit -> **Message Analysis** (or **Live Memory Bank & Learning Timeline** tab).
-   - Select bank `scamshield-prod` and click **🌱 Seed Demo History** to populate realistic multi-day episodes (UPI refund trap using `refund.desk@okaxis`, fake India Post KYC SMS, BlueDart variant, and a user-verified safe university fee portal `epayments.osmania.ac.in`).
-   - Show the **Hindsight `reflect()` Consolidated Threat Intelligence** card summarizing the linked campaign and learned safe-list rule.
-2. **Before / After Comparison — Catching a Subtle Scam Variant (20s):**
-   - Click preset **1️⃣ Subtle Courier + Known UPI Variant** and click **🔍 Run Agentic Investigation**.
+   - Open Streamlit -> **Message Analysis**.
+   - In the sidebar under **Memory Bank Workspace**, select `scamshield-prod`, then open the **🧠 Live Memory Bank & Learning Timeline** tab and click **🌱 Seed Demo History** to populate realistic multi-day episodes (UPI refund trap using `refund.desk@okaxis`, fake India Post KYC SMS, BlueDart variant, and a user-verified safe university fee portal `portal.university.edu/pay`).
+   - Show the **🔮 Consolidated Threat Intelligence (Hindsight reflect())** card summarizing the linked campaign and learned safe-list rule.
+2. **Before / After Comparison — Catching an Evolving Scam Variant (20s):**
+   - Switch back to the **🔍 Analyze & Compare Memory** tab, click preset **1️⃣ Subtle Courier + Known UPI Variant**, and click **🔍 Run Agentic Investigation**.
    - Point out the side-by-side cards:
-     - **Without Memory (Stateless Baseline):** Unsure / lower risk because the message avoids classic spam buzzwords.
-     - **With Hindsight Memory (Learned Agent):** Immediately recalls `refund.desk@okaxis` from the seeded Day 1 & Day 3 episodes, escalates to **SCAM (HIGH RISK)**, and displays explicit **Memory Citations**.
+     - **Without Memory (Stateless Baseline):** `BASE: SCAM ~85` (0 recalled episodes, no shared entities; ML/rules alone miss it).
+     - **With Hindsight Memory (Learned Agent):** `LEARNED: SCAM 92+` — immediately recalls `refund.desk@okaxis` from the seeded Day 2 & Day 5 episodes, populates `shared_entities`, and displays explicit **Memory Citations**.
 3. **Before / After Comparison — Eliminating a False Alarm (15s):**
-   - Click preset **2️⃣ College Fee Alert (False-Positive Test)** and run analysis.
-   - Show how **Without Memory** flags payment/URL keywords, whereas **With Hindsight Memory** cites the user's prior safe correction for `epayments.osmania.ac.in` and marks it **SAFE**.
+   - Click preset **2️⃣ College Fee Alert (False-Positive Test)** and click **🔍 Run Agentic Investigation**.
+   - Show the verdict flip: **Without Memory** outputs `BASE: SUSPICIOUS/MEDIUM` (`55/100`) due to urgency/payment/URL triggers, whereas **With Hindsight Memory** outputs `LEARNED: SAFE` (`<15/100`), citing the user's prior `false_positive` correction for `portal.university.edu/pay`.
 4. **Live One-Click Teaching (15s):**
-   - Paste any new message, click **✅ Mark SAFE (False Positive)** or **🚨 Confirm SCAM (Teach Pattern)** with a short lesson note, then re-run **Analyze** to show the agent's verdict flip immediately with the new Memory Citation.
+   - Paste any new message, click **✅ Mark SAFE (False Positive)** or **🚨 Confirm SCAM (Teach Pattern)** with a short lesson note, then re-run **🔍 Run Agentic Investigation** to show the agent's verdict flip immediately with the new Memory Citation.
 
 ---
 

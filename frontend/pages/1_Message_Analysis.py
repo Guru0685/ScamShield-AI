@@ -152,8 +152,8 @@ with tab_analyze:
         if st.button("2️⃣ College Fee Alert (False-Positive Test)", use_container_width=True):
             st.session_state.analysis_content_type = "email"
             st.session_state.analysis_message_input = (
-                "Reminder: Semester lab and examination fee payment closes tomorrow at 5 PM "
-                "on https://epayments.osmania.ac.in/fee-desk. Queries: examcell@osmania.ac.in"
+                "URGENT: Semester lab and examination fee — pay now via official portal "
+                "https://portal.university.edu/pay before 5 PM today to avoid late fee."
             )
     with p3:
         if st.button("3️⃣ Classic Bank KYC Phishing", use_container_width=True):
@@ -208,7 +208,7 @@ with tab_analyze:
                                 "save_record": False,
                                 "check_virustotal": check_virustotal,
                             },
-                            timeout=30,
+                            timeout=60,
                         )
                         r_mem = requests.post(
                             ANALYZE_URL,
@@ -221,7 +221,7 @@ with tab_analyze:
                                 "save_record": True,
                                 "check_virustotal": check_virustotal,
                             },
-                            timeout=30,
+                            timeout=60,
                         )
                         if r_base.status_code != 200 or r_mem.status_code != 200:
                             st.error(f"API error: {r_base.text} | {r_mem.text}")
@@ -241,7 +241,7 @@ with tab_analyze:
                                 "save_record": True,
                                 "check_virustotal": check_virustotal,
                             },
-                            timeout=30,
+                            timeout=60,
                         )
                         if r_mem.status_code == 200:
                             memory_res = r_mem.json()
@@ -260,7 +260,7 @@ with tab_analyze:
                                 "save_record": True,
                                 "check_virustotal": check_virustotal,
                             },
-                            timeout=30,
+                            timeout=60,
                         )
                         if r_base.status_code == 200:
                             baseline_res = r_base.json()

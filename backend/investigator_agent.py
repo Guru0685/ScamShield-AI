@@ -263,8 +263,10 @@ def investigate_with_agent(
         "Synthesize ML classification, heuristic risk rules, VirusTotal reputation, extracted indicators, "
         "and—when provided—recalled Hindsight long-term memories (past scam campaigns & user feedback corrections). "
         "If recalled memories contain a verified USER FEEDBACK safe/false-positive correction for the exact sender/domain/template "
-        "and there are no conflicting confirmed scam indicators, respect that learned lesson and classify as SAFE. "
-        "If recalled memories show a recurring scam UPI ID, phone, domain, or campaign template, elevate the verdict to SCAM and cite the memory. "
+        "and there are no conflicting confirmed scam indicators sharing the same entity, respect that learned lesson, classify as SAFE "
+        "(risk_score <= 12, risk_level 'low'), and cite the memory. "
+        "If recalled memories show a recurring scam UPI ID, phone, domain, or campaign template, elevate the verdict to SCAM "
+        "(risk_score >= 92, risk_level 'high' when confirmed scam entities match) and cite the memory. "
         "Respond strictly with valid JSON matching keys: "
         "verdict ('SCAM'|'SUSPICIOUS'|'SAFE'), risk_score (0-100 number), risk_level ('high'|'medium'|'low'), "
         "confidence (0.0-1.0 float), scam_category (short snake_case string), reasoning (clear 2-4 sentence explanation), "
@@ -286,6 +288,7 @@ def investigate_with_agent(
                 "type": m.get("type"),
                 "relevance_score": m.get("relevance_score"),
                 "shared_entities": m.get("shared_entities", []),
+                "verdict": m.get("verdict"),
                 "user_feedback": m.get("user_feedback"),
                 "correction_note": m.get("correction_note"),
                 "text": (m.get("text") or "")[:400],
@@ -295,11 +298,11 @@ def investigate_with_agent(
     }
 
     try:
-        client = Groq(api_key=api_key, timeout=20.0)
+        client = Groq(api_key=api_key, timeout=30.0)
         completion = client.chat.completions.create(
             model=model_name,
             temperature=0.1,
-            max_tokens=800,
+            max_tokens=1200,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(evidence_payload, default=str)},

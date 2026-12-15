@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException
 from dotenv import load_dotenv
 from pydantic import BaseModel
@@ -9,6 +11,7 @@ load_dotenv()
 from backend.database import get_connection, save_analysis
 from backend.hindsight_memory import (
     DEFAULT_BANK_ID,
+    close_hindsight_clients,
     ensure_memory_tables,
     recall_threat_context,
     retain_scam_episode,
@@ -32,10 +35,20 @@ from routes.reports import router as reports_router
 # 1. FASTAPI APPLICATION
 # ==========================================================
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ensure_memory_tables()
+    try:
+        yield
+    finally:
+        close_hindsight_clients()
+
+
 app = FastAPI(
     title="ScamShield AI",
     description="AI-Powered Scam Detection, Investigation & Hindsight Learning Memory",
     version="2.0.0",
+    lifespan=lifespan,
 )
 
 ensure_memory_tables()
