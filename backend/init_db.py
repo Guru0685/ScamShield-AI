@@ -1,5 +1,6 @@
 
 from backend.database import get_connection
+from backend.hindsight_memory import ensure_memory_tables
 
 
 def initialize_database():
@@ -73,9 +74,10 @@ def initialize_database():
 
     connection.commit()
     connection.close()
+    ensure_memory_tables()
 
     print("ScamShield database initialized successfully!")
-    print("Five database tables created.")
+    print("Database tables created.")
 
 
 if __name__ == "__main__":

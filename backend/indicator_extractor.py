@@ -5,10 +5,22 @@ from urllib.parse import urlsplit, urlunsplit
 from backend.database import get_connection
 
 
-# Extract URLs, email addresses and phone numbers
+# Extract URLs, domains, UPI IDs, email addresses and phone numbers
+UPI_SUFFIXES = (
+    "upi|ybl|oksbi|okaxis|okhdfcbank|okicici|paytm|ibl|axl|sbi|"
+    "hdfcbank|icici|kotak|apl|yapl|rapl|pingpay|airtel|jio|"
+    "freecharge|mobikwik|waaxis|wahdfcbank|waicici|wasbi|slice|"
+    "fam|jupiteraxis|naviaxis|ptyes|ptaxis|pthdfc|ptsbi|barodampay|"
+    "idfcbank|indus|federal|hsbc|citi|dbs|rbl|yesbank"
+)
+
 PATTERNS = {
     "url": re.compile(
         r"(?:https?://|www\.)[^\s<>\"']+",
+        re.IGNORECASE
+    ),
+    "upi": re.compile(
+        rf"\b[A-Za-z0-9._-]+@(?:{UPI_SUFFIXES})\b",
         re.IGNORECASE
     ),
     "email": re.compile(
@@ -49,7 +61,7 @@ def normalize_url(value):
 def extract_indicators(content):
     extracted = []
 
-    # Extract URLs
+    # Extract URLs and their domains
     for match in PATTERNS["url"].finditer(content):
         display = match.group(0).rstrip(".,!?;:)]}")
         normalized = normalize_url(display)
@@ -58,6 +70,24 @@ def extract_indicators(content):
             "indicator_type": "url",
             "display_value": display,
             "normalized_value": normalized
+        })
+
+        hostname = urlsplit(normalized).hostname
+        if hostname:
+            extracted.append({
+                "indicator_type": "domain",
+                "display_value": hostname,
+                "normalized_value": hostname.lower()
+            })
+
+    # Extract UPI IDs (handles like name@okaxis, phone@ybl)
+    for match in PATTERNS["upi"].finditer(content):
+        display = match.group(0)
+
+        extracted.append({
+            "indicator_type": "upi",
+            "display_value": display,
+            "normalized_value": display.lower()
         })
 
     # Extract email addresses

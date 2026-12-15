@@ -12,5 +12,9 @@ pyvis
 phonenumbers
 email-validator
 pytest
-networkx
 matplotlib
+plotly
+reportlab
+hindsight-client
+groq
+python-dotenv

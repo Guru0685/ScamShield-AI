@@ -4,11 +4,15 @@
 # ==========================================================
 
 import base64
+import os
 import re
 import requests
 import streamlit as st
+from dotenv import load_dotenv
 
 from urllib.parse import urlsplit
+
+load_dotenv()
 
 
 # ----------------------------------------------------------
@@ -25,6 +29,10 @@ REQUEST_TIMEOUT = 20
 # ----------------------------------------------------------
 
 def get_api_key():
+
+    env_key = os.getenv("VIRUSTOTAL_API_KEY", "").strip()
+    if env_key:
+        return env_key
 
     try:
         api_key = st.secrets["VIRUSTOTAL_API_KEY"]

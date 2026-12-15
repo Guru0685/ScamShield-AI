@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from typing import Literal, Optional
 
 from backend.database import get_connection
+from backend.hindsight_memory import DEFAULT_BANK_ID, retain_scam_episode
 from backend.indicator_extractor import save_submission_indicators
 
 
@@ -95,6 +96,27 @@ def submit_report(request: ReportCreate):
             "status": "submitted",
             "indicator_error": str(error)
         }
+
+    # Retain community report in Hindsight memory (best-effort)
+    try:
+        retain_scam_episode(
+            bank_id=DEFAULT_BANK_ID,
+            analysis_result={
+                "submission_id": report_id,
+                "content": content,
+                "content_type": content_type,
+                "extracted_indicators": indicators,
+                "scam_category": "community_report",
+                "agent_investigation": {
+                    "verdict": "SUSPICIOUS",
+                    "risk_score": 70,
+                    "reasoning": f"Community-submitted scam report: {title or 'Untitled'}",
+                },
+                "source": "community_report",
+            },
+        )
+    except Exception:
+        pass
 
     return {
         "message": "Report submitted successfully",
